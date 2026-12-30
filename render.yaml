@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: flight-deal-radar
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: flight-radar-db
+          property: connectionString
+      - key: PYTHON_VERSION
+        value: 3.11.11
+
+databases:
+  - name: flight-radar-db
+    plan: free
+    databaseName: flight_radar
+    user: flight_user
