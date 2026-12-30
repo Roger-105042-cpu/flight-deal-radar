@@ -25,4 +25,4 @@ jobs:
       - name: Run daily sync worker
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: python -m worker.daily_sync
+        run: python -m work.daily_sync
