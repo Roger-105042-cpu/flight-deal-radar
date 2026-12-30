@@ -1,108 +1,80 @@
-import os
-from pathlib import Path
-from contextlib import asynccontextmanager
-from typing import Optional
-from fastapi import FastAPI, Request, Query
-from fastapi.responses import HTMLResponse
-from fastapi.templating import Jinja2Templates
-from app.db import init_db, get_conn
+from datetime import date, datetime, time, timedelta
+from typing import Literal, Optional
+from fastapi import APIRouter, HTTPException, Query
+from app.db import get_conn
 
-BASE_DIR = Path(__file__).resolve().parent
-templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+router = APIRouter()
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    if os.getenv("DATABASE_URL"):
-        init_db()
-    yield
+ALLOWED_DATE_COLUMNS = {
+    "departure_date": "departure_date",
+    "depart_date": "depart_date",
+    "synced_at": "synced_at",
+    "created_at": "created_at",
+}
 
-app = FastAPI(title="Flight Deal Radar", lifespan=lifespan)
+def _parse_iso_date(value: Optional[str], name: str) -> Optional[date]:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"{name} 格式需為 YYYY-MM-DD")
 
-@app.get("/health")
-def health():
-    return {"status": "ok"}
-
-@app.get("/api/deals")
-def get_deals(
-    origin: Optional[str] = Query(None, description="KHH 或 TPE"),
-    dest: Optional[str] = Query(None, description="目的地代碼如 NRT, KIX, ICN"),
-    slot: Optional[str] = Query(None, description="早 / 午 / 晚"),
-    full_service_only: bool = Query(False),
-    pax: int = Query(4, ge=1, le=9),
+@router.get("/api/deals")
+def list_deals(
+    origin: Optional[str] = Query(default=None, description="如 KHH, TPE"),
+    destination: Optional[str] = Query(default=None, description="如 NRT, KIX"),
+    start_date: Optional[str] = Query(default=None, description="起始日 YYYY-MM-DD"),
+    end_date: Optional[str] = Query(default=None, description="結束日 YYYY-MM-DD"),
+    date_field: Literal["departure_date", "depart_date", "synced_at", "created_at"] = "departure_date",
+    limit: int = Query(default=100, ge=1, le=500),
 ):
-    filters = ["r.active = TRUE"]
+    start_d = _parse_iso_date(start_date, "start_date")
+    end_d = _parse_iso_date(end_date, "end_date")
+    if start_d and end_d and start_d > end_d:
+        raise HTTPException(status_code=400, detail="start_date 不能晚於 end_date")
+
+    col = ALLOWED_DATE_COLUMNS[date_field]
+    where = []
     params = []
 
-    if origin and origin != "ALL":
-        filters.append("r.origin = %s")
-        params.append(origin.upper())
-    if dest and dest != "ALL":
-        filters.append("r.dest = %s")
-        params.append(dest.upper())
-    if slot and slot != "ALL":
-        filters.append("r.time_slot = %s")
-        params.append(slot)
-    if full_service_only:
-        filters.append("r.is_full_service = TRUE")
+    if origin:
+        where.append("UPPER(origin) = UPPER(%s)")
+        params.append(origin.strip())
+    if destination:
+        where.append("UPPER(destination) = UPPER(%s)")
+        params.append(destination.strip())
 
-    where_sql = " AND ".join(filters)
+    # 若為 TIMESTAMPTZ 欄位（如 synced_at / created_at），改用半開區間避免時區漏資料
+    if col in ("synced_at", "created_at"):
+        if start_d:
+            start_dt = datetime.combine(start_d, time.min)
+            where.append(f"{col} >= %s")
+            params.append(start_dt)
+        if end_d:
+            end_dt = datetime.combine(end_d + timedelta(days=1), time.min)
+            where.append(f"{col} < %s")
+            params.append(end_dt)
+    else:
+        if start_d:
+            where.append(f"{col} >= %s")
+            params.append(start_d)
+        if end_d:
+            where.append(f"{col} <= %s")
+            params.append(end_d)
 
-    query = f"""
-        WITH ranked AS (
-            SELECT
-                p.route_id,
-                p.depart_date,
-                p.return_date,
-                p.price_twd,
-                p.baggage_fee_twd,
-                p.fetched_date,
-                p.source,
-                LAG(p.price_twd) OVER (
-                    PARTITION BY p.route_id, p.depart_date, p.return_date
-                    ORDER BY p.fetched_date
-                ) AS prev_price_twd,
-                ROW_NUMBER() OVER (
-                    PARTITION BY p.route_id, p.depart_date, p.return_date
-                    ORDER BY p.fetched_date DESC
-                ) AS rn
-            FROM price_history p
-        )
-        SELECT
-            r.origin, r.dest, r.dest_city, r.airline, r.flight_no,
-            r.is_full_service, r.depart_time, r.time_slot, r.baggage_note,
-            rk.depart_date::text, rk.return_date::text,
-            rk.price_twd, rk.baggage_fee_twd,
-            (rk.price_twd + rk.baggage_fee_twd) AS total_per_pax,
-            ((rk.price_twd + rk.baggage_fee_twd) * %s) AS total_for_pax,
-            CASE WHEN rk.prev_price_twd IS NOT NULL THEN rk.price_twd - rk.prev_price_twd ELSE 0 END AS diff_twd,
-            rk.fetched_date::text,
-            rk.source
-        FROM ranked rk
-        JOIN routes r ON r.id = rk.route_id
-        WHERE rk.rn = 1 AND {where_sql}
-        ORDER BY (rk.price_twd + rk.baggage_fee_twd) ASC
-        LIMIT 100;
+    sql = f"""
+        SELECT *
+        FROM flight_deals
+        {("WHERE " + " AND ".join(where)) if where else ""}
+        ORDER BY price ASC, id DESC
+        LIMIT %s
     """
+    params.append(limit)
 
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(query, [pax] + params)
+            cur.execute(sql, params)
             rows = cur.fetchall()
-    return {"pax": pax, "count": len(rows), "deals": rows}
 
-@app.get("/api/promos")
-def get_promos():
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("""
-                SELECT title, airline, origin_scope, travel_window, summary, source_url, published_date::text
-                FROM promos
-                ORDER BY published_date DESC, id DESC
-                LIMIT 20;
-            """)
-            rows = cur.fetchall()
-    return {"count": len(rows), "promos": rows}
-
-@app.get("/", response_class=HTMLResponse)
-def index(request: Request):
-    return templates.TemplateResponse("index.html", {"request": request})
+    return {"count": len(rows), "items": rows}

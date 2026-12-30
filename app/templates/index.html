@@ -3,178 +3,398 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>台灣出發機票比價雷達</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <title>Flight Deal Radar — 航班比價與時間區間查詢</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --card-border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0284c7;
+      --danger: #f87171;
+      --ok: #34d399;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 28px 18px 60px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.6rem;
+      letter-spacing: 0.02em;
+    }
+
+    .status {
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      padding: 18px;
+      margin-bottom: 18px;
+    }
+
+    .filter-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      align-items: end;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    label {
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    input, select, button {
+      height: 40px;
+      border-radius: 9px;
+      border: 1px solid var(--card-border);
+      background: #0b1220;
+      color: var(--text);
+      padding: 0 12px;
+      font-size: 0.95rem;
+    }
+
+    input:focus, select:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 14px;
+      align-items: center;
+    }
+
+    button {
+      cursor: pointer;
+      font-weight: 600;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    button.primary {
+      background: var(--accent);
+      color: #06131e;
+      border-color: var(--accent);
+    }
+
+    button.primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+      color: #fff;
+    }
+
+    button.ghost:hover {
+      border-color: var(--accent);
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      border-radius: 12px;
+      border: 1px solid var(--card-border);
+      background: var(--card);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 760px;
+    }
+
+    th, td {
+      padding: 12px 14px;
+      text-align: left;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.15);
+      font-size: 0.92rem;
+    }
+
+    th {
+      background: #162033;
+      color: var(--muted);
+      font-weight: 600;
+      position: sticky;
+      top: 0;
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    .price {
+      font-weight: 700;
+      color: var(--ok);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .empty, .error {
+      padding: 28px 18px;
+      text-align: center;
+      color: var(--muted);
+    }
+
+    .error { color: var(--danger); }
+
+    a.btn-link {
+      color: var(--accent);
+      text-decoration: none;
+      font-weight: 600;
+    }
+
+    a.btn-link:hover { text-decoration: underline; }
+  </style>
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen">
-  <div class="max-w-7xl mx-auto px-4 py-8">
-    <header class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
-      <div>
-        <h1 class="text-2xl md:text-3xl font-bold tracking-tight text-sky-400">
-          台灣出發機票比價雷達
-        </h1>
-        <p class="text-slate-400 text-sm mt-1">
-          聚焦高雄（KHH）與台北（TPE）日韓航線 • 支援早/午/晚時段、傳航/廉航與家庭含行李總價試算
-        </p>
-      </div>
-      <div id="lastUpdated" class="text-xs text-slate-400"></div>
+<body>
+  <div class="container">
+    <header>
+      <h1>Flight Deal Radar</h1>
+      <div class="status" id="status-text">準備查詢...</div>
     </header>
 
-    <!-- 篩選列 -->
-    <section class="bg-slate-900 border border-slate-800 rounded-xl p-4 mb-6 grid grid-cols-2 md:grid-cols-6 gap-3">
-      <div>
-        <label class="text-xs text-slate-400 block mb-1">出發機場</label>
-        <select id="originFilter" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm">
-          <option value="ALL">全部 (KHH + TPE)</option>
-          <option value="KHH">高雄 KHH</option>
-          <option value="TPE">台北 TPE</option>
-        </select>
-      </div>
-      <div>
-        <label class="text-xs text-slate-400 block mb-1">目的地</label>
-        <select id="destFilter" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm">
-          <option value="ALL">全部航點</option>
-          <option value="NRT">東京成田 NRT</option>
-          <option value="KIX">大阪關西 KIX</option>
-          <option value="ICN">首爾仁川 ICN</option>
-        </select>
-      </div>
-      <div>
-        <label class="text-xs text-slate-400 block mb-1">去程時段</label>
-        <select id="slotFilter" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm">
-          <option value="ALL">全部時段</option>
-          <option value="早">早去</option>
-          <option value="午">午去</option>
-          <option value="晚">晚去</option>
-        </select>
-      </div>
-      <div>
-        <label class="text-xs text-slate-400 block mb-1">人數試算</label>
-        <input id="paxInput" type="number" min="1" max="9" value="4"
-          class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
-      </div>
-      <div class="flex items-end">
-        <label class="flex items-center gap-2 text-sm cursor-pointer pb-2">
-          <input id="fullServiceOnly" type="checkbox" class="rounded bg-slate-800 border-slate-700" />
-          <span>僅顯示傳統航空</span>
-        </label>
-      </div>
-      <div class="flex items-end">
-        <button id="refreshBtn"
-          class="w-full bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold rounded-lg px-4 py-2 text-sm transition">
-          重新篩選
-        </button>
-      </div>
+    <section class="panel">
+      <form id="filter-form">
+        <div class="filter-grid">
+          <div class="field">
+            <label for="origin">出發地 (IATA)</label>
+            <input id="origin" name="origin" type="text" placeholder="KHH / TPE" maxlength="3" />
+          </div>
+
+          <div class="field">
+            <label for="destination">目的地 (IATA)</label>
+            <input id="destination" name="destination" type="text" placeholder="NRT / KIX" maxlength="3" />
+          </div>
+
+          <div class="field">
+            <label for="date_field">時間依據</label>
+            <select id="date_field" name="date_field">
+              <option value="departure_date">出發日期</option>
+              <option value="synced_at">同步／抓取時間</option>
+              <option value="created_at">建立時間</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="start_date">開始日期</label>
+            <input id="start_date" name="start_date" type="date" />
+          </div>
+
+          <div class="field">
+            <label for="end_date">結束日期</label>
+            <input id="end_date" name="end_date" type="date" />
+          </div>
+
+          <div class="field">
+            <label for="max_price">最高票價</label>
+            <input id="max_price" name="max_price" type="number" min="0" step="100" placeholder="例如 12000" />
+          </div>
+        </div>
+
+        <div class="actions">
+          <button type="submit" class="primary">查詢航班</button>
+          <button type="button" class="ghost" data-preset="next30">未來 30 天出發</button>
+          <button type="button" class="ghost" data-preset="next90">未來 90 天出發</button>
+          <button type="button" class="ghost" data-preset="sync7">近 7 天同步</button>
+          <button type="button" class="ghost" id="clear-btn">清除條件</button>
+        </div>
+      </form>
     </section>
 
-    <!-- 比價表格 -->
-    <section class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden mb-8">
-      <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
-        <h2 class="font-semibold text-base">每日航線最低價看板</h2>
-        <span id="dealCount" class="text-xs text-slate-400"></span>
-      </div>
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm text-left">
-          <thead class="bg-slate-800/70 text-slate-300 text-xs">
-            <tr>
-              <th class="px-4 py-3">航線</th>
-              <th class="px-4 py-3">航空 / 班號</th>
-              <th class="px-4 py-3">去程時段</th>
-              <th class="px-4 py-3">去回日期</th>
-              <th class="px-4 py-3 text-right">單人含行李</th>
-              <th class="px-4 py-3 text-right" id="paxHeader">4人總價</th>
-              <th class="px-4 py-3 text-right">較前日價差</th>
-            </tr>
-          </thead>
-          <tbody id="dealsBody" class="divide-y divide-slate-800"></tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- 促銷情報 -->
-    <section class="bg-slate-900 border border-slate-800 rounded-xl p-4">
-      <h2 class="font-semibold text-base mb-3">近期促銷與開賣情報</h2>
-      <div id="promosList" class="grid md:grid-cols-2 gap-3"></div>
+    <section class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>航線</th>
+            <th>航空公司 / 航班</th>
+            <th>出發日</th>
+            <th>回程日</th>
+            <th>票價</th>
+            <th>同步時間</th>
+            <th>訂票連結</th>
+          </tr>
+        </thead>
+        <tbody id="deals-body">
+          <tr><td colspan="7" class="empty">載入中...</td></tr>
+        </tbody>
+      </table>
     </section>
   </div>
 
   <script>
-    const fmt = (n) => new Intl.NumberFormat('zh-TW').format(n);
+    const form = document.getElementById("filter-form");
+    const tbody = document.getElementById("deals-body");
+    const statusText = document.getElementById("status-text");
 
-    async function loadDeals() {
-      const origin = document.getElementById('originFilter').value;
-      const dest = document.getElementById('destFilter').value;
-      const slot = document.getElementById('slotFilter').value;
-      const pax = parseInt(document.getElementById('paxInput').value || '4', 10);
-      const fs = document.getElementById('fullServiceOnly').checked;
+    function toISODate(dateObj) {
+      const y = dateObj.getFullYear();
+      const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+      const d = String(dateObj.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
 
-      document.getElementById('paxHeader').textContent = `${pax}人總價`;
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    }
 
-      const qs = new URLSearchParams({ origin, dest, slot, pax, full_service_only: fs });
-      const res = await fetch(`/api/deals?${qs.toString()}`);
-      const data = await res.json();
+    function collectParams() {
+      const raw = Object.fromEntries(new FormData(form).entries());
+      const params = {};
 
-      document.getElementById('dealCount').textContent = `共 ${data.count} 筆`;
-      const tbody = document.getElementById('dealsBody');
+      for (const [key, val] of Object.entries(raw)) {
+        const trimmed = (val || "").trim();
+        if (!trimmed) continue;
+        if (key === "origin" || key === "destination") {
+          params[key] = trimmed.toUpperCase();
+        } else {
+          params[key] = trimmed;
+        }
+      }
+      return params;
+    }
 
-      if (!data.deals.length) {
-        tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-8 text-center text-slate-400">尚無符合條件的資料，請先執行 GitHub Actions 同步。</td></tr>`;
+    function applyParamsToForm(params) {
+      for (const [key, val] of Object.entries(params)) {
+        const el = form.elements.namedItem(key);
+        if (el) el.value = val;
+      }
+    }
+
+    function renderRows(items) {
+      if (!Array.isArray(items) || items.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="empty">尚無符合條件的資料，請調整時間區間或先執行 GitHub Actions 同步。</td></tr>`;
         return;
       }
 
-      document.getElementById('lastUpdated').textContent = `最新抓取日期：${data.deals[0].fetched_date}`;
-
-      tbody.innerHTML = data.deals.map(d => {
-        const slotColor = d.time_slot === '早' ? 'bg-amber-500/20 text-amber-300'
-                        : d.time_slot === '午' ? 'bg-sky-500/20 text-sky-300'
-                        : 'bg-indigo-500/20 text-indigo-300';
-        const diffHtml = d.diff_twd < 0
-          ? `<span class="text-emerald-400 font-semibold">▼ ${fmt(Math.abs(d.diff_twd))}</span>`
-          : d.diff_twd > 0
-          ? `<span class="text-rose-400">▲ ${fmt(d.diff_twd)}</span>`
-          : `<span class="text-slate-500">—</span>`;
-        const typeBadge = d.is_full_service
-          ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 ml-1">傳航</span>`
-          : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-300 ml-1">廉航</span>`;
+      tbody.innerHTML = items.map((item) => {
+        const route = `${escapeHtml(item.origin || "?")} → ${escapeHtml(item.destination || "?")}`;
+        const airline = [item.airline, item.flight_number].filter(Boolean).join(" ") || "-";
+        const depDate = escapeHtml(item.departure_date || "-");
+        const retDate = escapeHtml(item.return_date || "-");
+        const currency = escapeHtml(item.currency || "TWD");
+        const price = item.price != null ? `${currency} ${Number(item.price).toLocaleString()}` : "-";
+        const synced = item.synced_at ? escapeHtml(String(item.synced_at).replace("T", " ").slice(0, 19)) : "-";
+        const link = item.booking_url
+          ? `<a class="btn-link" href="${escapeHtml(item.booking_url)}" target="_blank" rel="noopener noreferrer">前往</a>`
+          : "-";
 
         return `
-          <tr class="hover:bg-slate-800/40">
-            <td class="px-4 py-3 font-medium">${d.origin} → ${d.dest} <span class="text-slate-400 text-xs">${d.dest_city}</span></td>
-            <td class="px-4 py-3">${d.airline} <span class="text-slate-400 text-xs">${d.flight_no}</span>${typeBadge}</td>
-            <td class="px-4 py-3"><span class="text-xs px-2 py-0.5 rounded ${slotColor}">${d.time_slot} ${d.depart_time}</span></td>
-            <td class="px-4 py-3 text-slate-300 text-xs">${d.depart_date} ~ ${d.return_date}</td>
-            <td class="px-4 py-3 text-right font-semibold">NT$ ${fmt(d.total_per_pax)}<div class="text-[10px] text-slate-400">${d.baggage_note}</div></td>
-            <td class="px-4 py-3 text-right font-bold text-sky-300">NT$ ${fmt(d.total_for_pax)}</td>
-            <td class="px-4 py-3 text-right">${diffHtml}</td>
+          <tr>
+            <td><strong>${route}</strong></td>
+            <td>${escapeHtml(airline)}</td>
+            <td>${depDate}</td>
+            <td>${retDate}</td>
+            <td class="price">${price}</td>
+            <td>${synced}</td>
+            <td>${link}</td>
           </tr>
         `;
-      }).join('');
+      }).join("");
     }
 
-    async function loadPromos() {
-      const res = await fetch('/api/promos');
-      const data = await res.json();
-      const el = document.getElementById('promosList');
-      if (!data.promos.length) {
-        el.innerHTML = `<div class="text-sm text-slate-400">目前尚無促銷情報。</div>`;
+    async function fetchAndRender(params) {
+      const startDate = params.start_date;
+      const endDate = params.end_date;
+      if (startDate && endDate && startDate > endDate) {
+        statusText.textContent = "日期區間錯誤：開始日期不可晚於結束日期";
+        tbody.innerHTML = `<tr><td colspan="7" class="error">請重新選擇有效的開始與結束日期。</td></tr>`;
         return;
       }
-      el.innerHTML = data.promos.map(p => `
-        <div class="bg-slate-800/50 border border-slate-700/70 rounded-lg p-3">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-semibold text-amber-300">${p.airline} • ${p.origin_scope}</span>
-            <span class="text-[10px] text-slate-400">${p.published_date}</span>
-          </div>
-          <h3 class="font-semibold text-sm mt-1">${p.title}</h3>
-          <p class="text-xs text-slate-300 mt-1">${p.summary}</p>
-          <div class="text-[11px] text-slate-400 mt-2">適用出發：${p.travel_window}</div>
-        </div>
-      `).join('');
+
+      const qs = new URLSearchParams(params);
+      const queryString = qs.toString();
+      const nextUrl = queryString ? `${location.pathname}?${queryString}` : location.pathname;
+      history.replaceState(null, "", nextUrl);
+
+      statusText.textContent = "查詢中...";
+      try {
+        const res = await fetch(`/api/deals${queryString ? `?${queryString}` : ""}`);
+        if (!res.ok) {
+          const errBody = await res.text();
+          throw new Error(`HTTP ${res.status}: ${errBody}`);
+        }
+
+        const data = await res.json();
+        const items = Array.isArray(data) ? data : (data.items || data.deals || []);
+        renderRows(items);
+        statusText.textContent = `共 ${items.length} 筆資料`;
+      } catch (err) {
+        console.error(err);
+        statusText.textContent = "查詢失敗";
+        tbody.innerHTML = `<tr><td colspan="7" class="error">無法載入資料：${escapeHtml(err.message)}</td></tr>`;
+      }
     }
 
-    document.getElementById('refreshBtn').addEventListener('click', loadDeals);
-    loadDeals();
-    loadPromos();
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      fetchAndRender(collectParams());
+    });
+
+    document.querySelectorAll("[data-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const now = new Date();
+        const preset = btn.dataset.preset;
+
+        if (preset === "next30") {
+          form.date_field.value = "departure_date";
+          form.start_date.value = toISODate(now);
+          form.end_date.value = toISODate(new Date(now.getTime() + 30 * 86400000));
+        } else if (preset === "next90") {
+          form.date_field.value = "departure_date";
+          form.start_date.value = toISODate(now);
+          form.end_date.value = toISODate(new Date(now.getTime() + 90 * 86400000));
+        } else if (preset === "sync7") {
+          form.date_field.value = "synced_at";
+          form.start_date.value = toISODate(new Date(now.getTime() - 7 * 86400000));
+          form.end_date.value = toISODate(now);
+        }
+        fetchAndRender(collectParams());
+      });
+    });
+
+    document.getElementById("clear-btn").addEventListener("click", () => {
+      form.reset();
+      fetchAndRender({});
+    });
+
+    const initialParams = Object.fromEntries(new URLSearchParams(location.search).entries());
+    applyParamsToForm(initialParams);
+    fetchAndRender(initialParams);
   </script>
 </body>
 </html>
