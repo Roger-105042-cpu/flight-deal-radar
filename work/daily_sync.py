@@ -108,11 +108,14 @@ def main():
 
     lines = [f"✈️ 機票雷達日報 ({today.isoformat()})"]
     upserted_prices = 0
+    upserted_deals = 0
 
     with get_ssl_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT COUNT(*) AS cnt FROM price_history;")
             before_cnt = cur.fetchone()["cnt"]
+            cur.execute("SELECT COUNT(*) AS cnt FROM flight_deals;")
+            deals_before = cur.fetchone()["cnt"]
 
             for item in SEED_ROUTES:
                 (
@@ -161,7 +164,38 @@ def main():
                     (route_id, dep_date, ret_date, price, bag_fee, today, source),
                 )
                 upserted_prices += 1
-                lines.append(f"• {origin}→{dest} {airline}({flight_no}): NT$ {price + bag_fee:,}")
+
+                total_price = price + bag_fee
+                cur.execute(
+                    """
+                    INSERT INTO flight_deals (
+                        origin, destination, airline, flight_number,
+                        departure_date, return_date, price, currency,
+                        booking_url, source, synced_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, 'TWD', %s, %s, NOW())
+                    ON CONFLICT (origin, destination, departure_date, airline)
+                    DO UPDATE SET
+                        flight_number = EXCLUDED.flight_number,
+                        return_date = EXCLUDED.return_date,
+                        price = EXCLUDED.price,
+                        source = EXCLUDED.source,
+                        synced_at = NOW();
+                    """,
+                    (
+                        origin,
+                        dest,
+                        airline,
+                        flight_no,
+                        dep_date,
+                        ret_date,
+                        total_price,
+                        "https://www.google.com/travel/flights",
+                        source,
+                    ),
+                )
+                upserted_deals += 1
+                lines.append(f"• {origin}→{dest} {airline}({flight_no}): NT$ {total_price:,}")
 
             for title, airline, scope, window, summary, url in SEED_PROMOS:
                 cur.execute(
@@ -180,14 +214,17 @@ def main():
             routes_cnt = cur.fetchone()["cnt"]
             cur.execute("SELECT COUNT(*) AS cnt FROM price_history;")
             after_cnt = cur.fetchone()["cnt"]
+            cur.execute("SELECT COUNT(*) AS cnt FROM flight_deals;")
+            deals_after = cur.fetchone()["cnt"]
             cur.execute("SELECT COUNT(*) AS cnt FROM promos;")
             promos_cnt = cur.fetchone()["cnt"]
 
         conn.commit()
 
     print(
-        f"[SYNC] 完成：本次處理 {upserted_prices} 筆價格 | "
-        f"routes={routes_cnt} | price_history={before_cnt}->{after_cnt} | promos={promos_cnt}"
+        f"[SYNC] 完成：本次處理 {upserted_prices} 筆價格 / {upserted_deals} 筆 deals | "
+        f"routes={routes_cnt} | price_history={before_cnt}->{after_cnt} | "
+        f"flight_deals={deals_before}->{deals_after} | promos={promos_cnt}"
     )
     send_telegram("\n".join(lines[:12]))
 
