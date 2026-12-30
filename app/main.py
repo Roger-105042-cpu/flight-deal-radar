@@ -1,9 +1,11 @@
+from __future__ import annotations
+
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Literal, Optional
 
-from fastapi import APIRouter, FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
@@ -14,11 +16,8 @@ BASE_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = BASE_DIR / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
-router = APIRouter()
-
 ALLOWED_DATE_COLUMNS = {
     "departure_date": "departure_date",
-    "depart_date": "depart_date",
     "synced_at": "synced_at",
     "created_at": "created_at",
 }
@@ -29,13 +28,12 @@ def _parse_iso_date(value: Optional[str], name: str) -> Optional[date]:
         return None
     try:
         return date.fromisoformat(value)
-    except ValueError:
-        raise HTTPException(status_code=400, detail=f"{name} 格式需為 YYYY-MM-DD")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"{name} 格式需為 YYYY-MM-DD") from exc
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    # 若啟動時 DB 暫時不可用，先記錄但不卡死 uvicorn 綁定埠號
     try:
         init_db()
     except Exception as exc:
@@ -48,25 +46,29 @@ app = FastAPI(title="Flight Deal Radar", lifespan=lifespan)
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1 AS ok")
+                cur.fetchone()
+        return {"status": "ok", "db": "connected"}
+    except Exception as exc:
+        return {"status": "degraded", "db": "error", "detail": str(exc)}
 
 
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request):
-    index_file = TEMPLATES_DIR / "index.html"
-    if index_file.exists():
-        return templates.TemplateResponse(request=request, name="index.html")
-    return HTMLResponse("<h1>Flight Deal Radar</h1><p>index.html not found</p>")
+    return templates.TemplateResponse(request=request, name="index.html")
 
 
-@router.get("/api/deals")
+@app.get("/api/deals")
 def list_deals(
     origin: Optional[str] = Query(default=None, description="如 KHH, TPE"),
     destination: Optional[str] = Query(default=None, description="如 NRT, KIX"),
-    start_date: Optional[str] = Query(default=None, description="起始日 YYYY-MM-DD"),
-    end_date: Optional[str] = Query(default=None, description="結束日 YYYY-MM-DD"),
-    date_field: Literal["departure_date", "depart_date", "synced_at", "created_at"] = "departure_date",
-    max_price: Optional[int] = Query(default=None, ge=0, description="最高票價"),
+    start_date: Optional[str] = Query(default=None, description="YYYY-MM-DD"),
+    end_date: Optional[str] = Query(default=None, description="YYYY-MM-DD"),
+    date_field: Literal["departure_date", "synced_at", "created_at"] = "departure_date",
+    max_price: Optional[int] = Query(default=None, ge=0),
     limit: int = Query(default=100, ge=1, le=500),
 ):
     start_d = _parse_iso_date(start_date, "start_date")
@@ -75,29 +77,26 @@ def list_deals(
         raise HTTPException(status_code=400, detail="start_date 不能晚於 end_date")
 
     col = ALLOWED_DATE_COLUMNS[date_field]
-    where = []
-    params = []
+    where: list[str] = []
+    params: list[object] = []
 
-    if origin:
+    if origin and origin.strip():
         where.append("UPPER(origin) = UPPER(%s)")
         params.append(origin.strip())
-    if destination:
+    if destination and destination.strip():
         where.append("UPPER(destination) = UPPER(%s)")
         params.append(destination.strip())
     if max_price is not None:
         where.append("price <= %s")
         params.append(max_price)
 
-    # 若為 TIMESTAMPTZ 欄位（如 synced_at / created_at），改用半開區間避免時區漏資料
     if col in ("synced_at", "created_at"):
         if start_d:
-            start_dt = datetime.combine(start_d, time.min)
             where.append(f"{col} >= %s")
-            params.append(start_dt)
+            params.append(datetime.combine(start_d, time.min))
         if end_d:
-            end_dt = datetime.combine(end_d + timedelta(days=1), time.min)
             where.append(f"{col} < %s")
-            params.append(end_dt)
+            params.append(datetime.combine(end_d + timedelta(days=1), time.min))
     else:
         if start_d:
             where.append(f"{col} >= %s")
@@ -107,10 +106,13 @@ def list_deals(
             params.append(end_d)
 
     sql = f"""
-        SELECT *
+        SELECT
+            id, origin, destination, airline, flight_number,
+            departure_date, return_date, price, currency,
+            booking_url, source, synced_at, created_at
         FROM flight_deals
         {("WHERE " + " AND ".join(where)) if where else ""}
-        ORDER BY price ASC, id DESC
+        ORDER BY price ASC, departure_date ASC, id DESC
         LIMIT %s
     """
     params.append(limit)
@@ -121,6 +123,3 @@ def list_deals(
             rows = cur.fetchall()
 
     return {"count": len(rows), "items": rows}
-
-
-app.include_router(router)
